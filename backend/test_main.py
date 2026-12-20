@@ -1,0 +1,115 @@
+import json
+import os
+import unittest
+from unittest.mock import patch
+
+import httpx
+from fastapi.testclient import TestClient
+
+from backend import main
+
+
+class TestAPI(unittest.TestCase):
+    client = TestClient(main.app)
+
+    def configure(self, **env):
+        with patch.dict(os.environ, env, clear=True):
+            settings = main.load_settings()
+        override = patch.object(main, "settings", settings)
+        override.start()
+        self.addCleanup(override.stop)
+
+    def setUp(self):
+        self.configure()
+
+    def test_no_key(self):
+        self.assertFalse(self.client.get("/api/status").json()["ready"])
+        r = self.client.post("/api/tools/advice", json={"mode":"面接","query":"質問"})
+        self.assertEqual(r.status_code, 503)
+
+    @patch.object(main, "request")
+    def test_offer(self, request):
+        request.return_value = httpx.Response(200, text="answer")
+        r = self.client.post("/api/connect", json={"mode":"営業","sdp":"offer"})
+        self.assertEqual(r.text, "answer")
+        config = json.loads(request.call_args.kwargs["files"]["session"][1])
+        self.assertEqual([t["name"] for t in config["tools"]], ["advice","search"])
+
+    @patch.object(main, "request")
+    def test_tools(self, request):
+        data = {"mode":"営業","query":"CRM","context":"非公開の会話"}
+        part = {"type":"output_text","text":"検索結果","annotations":[
+            {"type":"url_citation","title":"出典","url":"https://example.org"}]}
+        output = {"output":[{"type":"message","content":[part]}]}
+        request.return_value = httpx.Response(200,json=output)
+        r = self.client.post("/api/tools/search",json=data)
+        self.assertEqual(r.json()["sources"]["https://example.org"],"出典")
+        self.assertEqual(request.call_args.kwargs["json"]["input"],"CRM")
+        part["text"] = '{"line":"提案","points":[]}'
+        request.return_value = httpx.Response(200,json=output)
+        r = self.client.post("/api/tools/advice",json=data)
+        self.assertEqual(r.json()["line"],"提案")
+        self.assertIn(data["context"],request.call_args.kwargs["json"]["input"])
+
+    @patch.object(httpx.AsyncClient, "post")
+    def test_invalid_settings_do_not_send(self, post):
+        for provider, endpoint in [("other", ""), ("azure", ""), ("azure", "http://example.org")]:
+            with self.subTest(provider=provider, endpoint=endpoint):
+                self.configure(AI_PROVIDER=provider, OPENAI_API_KEY="unused",
+                               AZURE_OPENAI_ENDPOINT=endpoint, AZURE_OPENAI_API_KEY="unused",
+                               AZURE_TOOL_DEPLOYMENT="tools", AZURE_REALTIME_DEPLOYMENT="voice",
+                               AZURE_TRANSCRIBE_DEPLOYMENT="text")
+                self.assertFalse(self.client.get("/api/status").json()["ready"])
+                resp = self.client.post("/api/connect", json={"mode":"営業","sdp":"offer"})
+                self.assertEqual(resp.status_code, 503)
+        post.assert_not_called()
+
+    @patch.object(httpx.AsyncClient, "post")
+    def test_azure_routing(self, post):
+        base = "https://test.openai.azure.com/openai/v1"
+        self.configure(AI_PROVIDER="azure", OPENAI_API_KEY="unused",
+                       AZURE_OPENAI_ENDPOINT=base + "/", AZURE_OPENAI_API_KEY="azure-key",
+                       AZURE_REALTIME_DEPLOYMENT="voice", AZURE_TOOL_DEPLOYMENT="tools",
+                       AZURE_TRANSCRIBE_DEPLOYMENT="speech")
+        status = self.client.get("/api/status")
+        self.assertTrue(status.json()["ready"])
+        self.assertEqual(status.json()["provider"], "azure")
+        self.assertNotIn("azure-key", status.text)
+        req = httpx.Request("POST", base)
+        output = {"output":[{"type":"message","content":[
+            {"type":"output_text","text":'{"line":"提案","points":[]}'}]}]}
+        post.side_effect = [
+            httpx.Response(200, request=req, json={"value":"temporary"}),
+            httpx.Response(200, request=req, text="answer"),
+            httpx.Response(200, request=req, json=output),
+            httpx.Response(200, request=req, json=output),
+        ]
+        response = self.client.post("/api/connect", json={"mode":"営業","sdp":"offer"})
+        self.assertEqual(response.text, "answer")
+        secret, call = post.call_args_list
+        self.assertEqual(secret.args[0], base + "/realtime/client_secrets")
+        self.assertEqual(secret.kwargs["headers"], {"api-key":"azure-key"})
+        session = secret.kwargs["json"]["session"]
+        self.assertEqual(session["model"], "voice")
+        self.assertEqual(session["audio"]["input"]["transcription"]["model"], "speech")
+        self.assertEqual(call.args[0], base + "/realtime/calls")
+        self.assertEqual(call.kwargs["headers"], {"Authorization":"Bearer temporary",
+                                                 "Content-Type":"application/sdp"})
+        self.assertEqual(call.kwargs["content"], "offer")
+        for tool in ("advice", "search"):
+            r = self.client.post("/api/tools/"+tool, json={"mode":"面接","query":"質問"})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(post.call_args.args[0], base + "/responses")
+            self.assertEqual(post.call_args.kwargs["headers"], {"api-key":"azure-key"})
+            self.assertEqual(post.call_args.kwargs["json"]["model"], "tools")
+
+    @patch.object(httpx.AsyncClient, "post")
+    def test_openai_default(self, post):
+        self.configure(OPENAI_API_KEY="openai-key", AZURE_OPENAI_API_KEY="unused")
+        url = "https://api.openai.com/v1/realtime/calls"
+        post.return_value = httpx.Response(200, request=httpx.Request("POST", url), text="answer")
+        response = self.client.post("/api/connect", json={"mode":"営業","sdp":"offer"})
+        self.assertEqual(response.text, "answer")
+        self.assertEqual(post.call_args.args[0], url)
+        self.assertEqual(post.call_args.kwargs["headers"], {"Authorization":"Bearer openai-key"})
+        self.assertIn("session", post.call_args.kwargs["files"])

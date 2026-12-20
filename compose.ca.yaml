@@ -1,0 +1,10 @@
+services:
+  frontend:
+    build:
+      secrets: [ca_bundle]
+  backend:
+    build:
+      secrets: [ca_bundle]
+secrets:
+  ca_bundle:
+    file: ${SSL_CERT_FILE:-/etc/ssl/certs/ca-certificates.crt}
