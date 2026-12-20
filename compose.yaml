@@ -1,0 +1,27 @@
+name: talkpilot
+services:
+  frontend:
+    build: .
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/status').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+  backend:
+    build: ./backend
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      REALTIME_MODEL: ${REALTIME_MODEL:-gpt-realtime}
+      TOOL_MODEL: ${TOOL_MODEL:-gpt-6.2}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/api/status', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 5
+      start_period: 5s

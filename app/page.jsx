@@ -1,0 +1,176 @@
+'use client'
+import {useState,useEffect,useRef} from 'react'
+import {AudioLines,History,Settings,BriefcaseBusiness,ChevronDown,Pencil,Pause,Play,Square,MessagesSquare,UserRound,SendHorizontal,Sparkles,Copy,RefreshCw,Lightbulb,HeartHandshake,Target,Search,Globe,Plus,X,Check,Mic,MicOff,GraduationCap,ArrowUp,MessageCircle,Clock3} from 'lucide-react'
+import {samples,demo} from './data'
+import {microphone,post} from './realtime'
+
+const duration=s=>[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(n=>String(n).padStart(2,'0')).join(':')
+const icons=[HeartHandshake,Search,Target]
+function Wave(){
+ return <svg className="wave" viewBox="0 0 340 90" preserveAspectRatio="none" aria-hidden="true">{Array.from({length:20},(_,i)=><path key={i} d={`M0 ${75+i*2} C120 ${100-i*4},150 ${-43+i*6},235 ${42+i*2} S330 ${54-i*3},370 ${-24+i}`} fill="none" stroke="currentColor" strokeWidth=".7"/>)}</svg>
+}
+function Transcript({messages}){
+ const ref=useRef()
+ useEffect(()=>{ref.current.scrollTop=ref.current.scrollHeight},[messages])
+ return <div className="messages" ref={ref}>
+ {!messages.length&&<p className="empty">会話が始まると、ここに文字起こしが表示されます。</p>}
+ {messages.map(({text,me,time},i)=><div key={i} className={'row '+(me?'mine':'')}>
+ <span className="avatar">{me===null?<Mic/>:<UserRound/>}</span>
+ <div className="say"><div className="meta">{me===null?'音声':me?'自分':'相手'} <small>{time}</small></div><div className="bubble">{text}</div></div>
+ </div>)}</div>
+}
+
+export default function Page(){
+ const [session,set]=useState(()=>demo('営業'))
+ const {title,mode,messages,seconds,advice,live}=session
+ const [connected,connect]=useState(false)
+ const [paused,pause]=useState(false),[ended,end]=useState(false),[muted,mute]=useState(false)
+ const [modal,show]=useState(''),[tab,select]=useState('advice'),[input,type]=useState(''),[me,speaker]=useState(true)
+ const [status,configure]=useState(null),[busy,loading]=useState(''),[error,warn]=useState('')
+ const [query,ask]=useState(''),[result,answer]=useState(null),[copied,copy]=useState(false)
+ const [history,save]=useState([]),[mobile,switchTo]=useState(false)
+ const mic=useRef(null),latest=useRef(session),serial=useRef(0),timer=useRef(null)
+ latest.current=session
+ const update=delta=>set(s=>({...s,...delta}))
+ useEffect(()=>{
+   fetch('/api/status').then(r=>r.json()).then(configure).catch(()=>configure({ready:false}))
+   return ()=>mic.current?.close()
+ },[])
+ useEffect(()=>{
+   mic.current?.enable(!paused&&!muted)
+   if(paused||ended)return
+   const tick=setInterval(()=>set(s=>({...s,seconds:s.seconds+1})),1000)
+   return ()=>clearInterval(tick)
+ },[paused,ended,muted])
+ useEffect(()=>{
+   const esc=e=>{if(e.key==='Escape')show('')}
+   window.addEventListener('keydown',esc)
+   return ()=>window.removeEventListener('keydown',esc)
+ },[])
+ function add(text,me){
+   const time=new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})
+   set(s=>({...s,messages:[...s.messages,{text,me,time}]}))
+ }
+ function stop(){
+   serial.current++
+   mic.current?.close()
+   mic.current=null
+   loading('')
+   if(!ended && messages.length)save(h=>[session,...h])
+ }
+ function start(m,real=false,name=''){
+   stop()
+   const fresh=demo(m)
+   if(name)fresh.title=name
+   connect(false)
+   if(real)Object.assign(fresh,{title:name||m+'セッション',live:true,messages:[],seconds:0,advice:null})
+   set(fresh);show('');end(false);pause(false);mute(false);warn('');type('');ask('');answer(null);select('advice');switchTo(false)
+   if(real)mic.current=microphone(m,t=>add(t,null),run,msg=>{warn(msg);mic.current?.close();mic.current=null;connect(false);pause(true)},()=>connect(true))
+ }
+ async function run(tool,q=''){
+   const id=++serial.current
+   const s=latest.current
+   select(tool);warn('');loading(tool)
+   try{
+     let data
+     if(s.live){
+       const context=s.messages.map(m=>(m.me===null?'音声':m.me?'自分':'相手')+'：'+m.text).join('\n').slice(-16000)
+       data=await post('tools/'+tool,{query:q.slice(0,5000),context,mode:s.mode})
+     }else{
+       await new Promise(resolve=>setTimeout(resolve,350))
+       if(tool==='search'){
+         const hits=s.messages.filter(m=>m.text.includes(q))
+         data={output:hits.map(m=>m.time+'　'+m.text).join('\n\n')||'一致する発言がありません。',sources:{}}
+       }else{
+         const sample=samples[s.mode]
+         const line=q.startsWith('相手：')&&s.mode==='営業'?'「'+q.slice(3,33)+'」について、もう少し具体的にお聞かせいただけますか？':s.advice.line===sample.line?sample.alt:sample.line
+         data={...s.advice,line}
+       }
+     }
+     if(serial.current===id){
+       if(tool==='advice')update({advice:data})
+       else{ask(q);answer(data)}
+     }
+     return data
+   }catch(e){if(serial.current===id)warn(e.message);return {error:'取得失敗'}}
+   finally{if(serial.current===id)loading('')}
+ }
+ function submit(e){
+   e.preventDefault()
+   if(!input.trim())return
+   add(input.trim(),me);run('advice',(me?'自分':'相手')+'：'+input.trim());type('')
+ }
+ async function duplicate(){
+   try{await navigator.clipboard.writeText(advice.line);copy(true);clearTimeout(timer.current);timer.current=setTimeout(()=>copy(false),1800)}
+   catch{warn('コピーできませんでした。文章を選択してコピーしてください。')}
+ }
+ const ModeIcon=mode==='営業'?BriefcaseBusiness:GraduationCap
+ return <>
+ <header><div className="bar">
+ <div className="brand"><span><AudioLines size={25} strokeWidth={2.6}/></span>TalkPilot</div>
+ <nav><button className="active" onClick={()=>{show('');switchTo(false)}}><AudioLines/>セッション</button>
+ <button onClick={()=>show('セッション履歴')}><History/>履歴</button></nav>
+ <div className="right"><button className="new" onClick={()=>show('新規セッション')}><Plus/>新規セッション</button>
+ <button title="設定" onClick={()=>show('設定')}><Settings size={21}/></button>
+ <button className="profile" title="プロフィール" onClick={()=>show('プロフィール')}>YT</button></div>
+ </div></header>
+ <main>
+ <div className="toolbar"><div className="title">
+ <button className="mode" onClick={()=>show('モードを選択')}><ModeIcon/>{mode}<ChevronDown size={14}/></button>
+ <h1>{title}</h1><button title="タイトルを編集" onClick={()=>show('タイトルを編集')}><Pencil size={16}/></button></div>
+ <div className="controls">
+ <button className="demo" onClick={()=>show('設定')}>{live?'マイク入力':'デモモード'}</button>
+ <span className={'timer '+(paused||ended?'idle':'')}><i/>{duration(seconds)}</span>
+ {ended?<button className="solid" onClick={()=>show('新規セッション')}>新規セッション</button>:<>
+ <button className="border" disabled={live&&paused&&!mic.current} onClick={()=>pause(!paused)}>{paused?<Play/>:<Pause/>}{paused?'再開':'一時停止'}</button>
+ <button className="finish" onClick={()=>show('セッションを終了')}><Square size={13} fill="currentColor"/>終了</button></>}
+ </div></div>
+ <div className="mobile"><button className={!mobile?'chosen':''} onClick={()=>switchTo(false)}>会話履歴</button><button className={mobile?'chosen':''} onClick={()=>switchTo(true)}>AIサポート</button></div>
+ {error&&<div role="alert">{error}<button onClick={()=>warn('')}><X/></button></div>}
+ <div className={'panels '+(mobile?'support':'')}>
+ <section className="chat">
+ <div className="head"><h2><MessagesSquare/>会話履歴</h2>
+ <div className={'listening '+(paused||ended||muted?'idle':'')}><span>{[6,13,21,11,18,25,13,8,17,11,6].map((v,i)=><b key={i} style={{height:v,animationDelay:-i*.22+'s'}}/>)}</span>{ended?'終了済み':paused?'一時停止中':muted?'ミュート中':live?(connected?'音声入力中':'接続中…'):'セッション中'}</div></div>
+ <Transcript messages={messages}/>
+ <form className="compose" onSubmit={submit}>
+ {live&&<button type="button" title={muted?'ミュート解除':'ミュート'} onClick={()=>mute(!muted)}>{muted?<MicOff/>:<Mic/>}</button>}
+ <button className="who" type="button" title="話者を切り替え" onClick={()=>speaker(!me)}>{me?'自分':'相手'}<ChevronDown size={14}/></button>
+ <input aria-label="発言" disabled={paused||ended} value={input} onChange={e=>type(e.target.value)} placeholder="会話を手動で入力..." maxLength={2000}/>
+ <button className="send" title="送信" disabled={paused||ended}><SendHorizontal size={19}/></button></form>
+ </section>
+ <section className="coach">
+ <div className="tabs"><button className={tab==='advice'?'chosen':''} onClick={()=>select('advice')}><Sparkles/>AIアドバイス</button>
+ <button className={tab==='search'?'chosen':''} onClick={()=>select('search')}><Search/>{live?'Web検索':'会話検索'}</button></div>
+ <div className="body" aria-live="polite">
+ {tab==='advice'?<>
+ <article><Wave/><div className="lead"><h3><MessageCircle/>次の一言</h3>
+ {advice&&<button onClick={duplicate} title="コピー">{copied?<Check/>:<Copy/>}{copied?'コピーしました':''}</button>}</div>
+ <p>{busy==='advice'?'アドバイスを生成中…':advice?.line||'会話に合わせて次の一言を提案します。'}</p></article>
+ <h2 className="points"><Lightbulb/>会話のポイント</h2>
+ {advice?.points.map(({title,body},i)=>{const Icon=icons[i];return <div key={i} className={'tip tip'+i}><span><Icon size={20}/></span><div><h3>{title}</h3><p>{body}</p></div></div>})}
+ </>:<>
+ <form className="search" onSubmit={e=>{e.preventDefault();if(query.trim())run('search',query.trim())}}><input aria-label="検索" value={query} onChange={e=>ask(e.target.value)} placeholder={live?'Webで調べたいことを入力':'会話内のキーワードを入力'}/><button className="send" title="検索"><ArrowUp/></button></form>
+ {busy==='search'?<p>検索中…</p>:result?<div className="results">{result.output}{Object.entries(result.sources).map(([url,title])=><a key={url} href={url} target="_blank" rel="noreferrer"><Globe/>{title}</a>)}</div>:<p className="empty">{live?'検索語をWeb検索ツールに送信します。':'デモでは会話履歴を検索できます。Web検索はマイク接続時に利用できます。'}</p>}
+ </>}
+ </div>
+ {tab==='advice'&&<button className="refresh border" disabled={!!busy||!messages.length} onClick={()=>run('advice')}><RefreshCw size={16}/>アドバイスを更新</button>}
+ </section></div>
+ </main>
+ {modal&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)show('')}}><div role="dialog" aria-modal="true" aria-label={modal}>
+ <div className="lead"><h2>{modal.startsWith('#')?history[Number(modal.slice(1))].title:modal}</h2><button onClick={()=>show('')} title="閉じる"><X/></button></div>
+ {modal==='タイトルを編集'&&<form onSubmit={e=>{e.preventDefault();const title=e.target.elements.title.value.trim();if(title){update({title});show('')}}}><input name="title" autoFocus required maxLength={50} defaultValue={title}/><button className="solid">保存</button></form>}
+ {modal==='セッションを終了'&&<><p>会話を停止し、このタブの履歴に保存します。再読み込みで履歴は消去されます。</p><button className="finish" onClick={()=>{stop();end(true);show('')}}>終了する</button></>}
+ {modal==='プロフィール'&&<p>YT　ゲストユーザー<br/>会話履歴はこのタブ内のみで保持されます。</p>}
+ {modal==='設定'&&<><p>OpenAI API　{status?.ready?'キー設定済み':'未設定'}<br/>音声　{status?.realtime||'gpt-realtime'}<br/>助言・検索　{status?.model||'gpt-6.2'}</p><p>デモではサンプルの会話と定型の助言を使います。実際の接続にはサーバーで OPENAI_API_KEY を設定してください。</p><button className="solid" onClick={()=>show('新規セッション')}>新規セッション</button></>}
+ {['新規セッション','モードを選択'].includes(modal)&&<form onSubmit={e=>{e.preventDefault();start(e.target.elements.mode.value,e.nativeEvent.submitter.value==='live',e.target.elements.name.value.trim())}}>
+ <p>現在の会話を履歴に残し、新しく開始します。</p>
+ <select name="mode" defaultValue={mode}><option>営業</option><option>面接</option></select>
+ <input name="name" placeholder="タイトル（任意）" maxLength={50}/>
+ <button className="border" value="demo">デモを開始</button>
+ <p>マイク接続では音声と会話をOpenAIに送信します。Web検索に検索語を利用します。参加者の同意を得てください。</p>
+ <button className="solid" disabled={!status?.ready} value="live"><Mic/>{status?.ready?'同意を確認してマイク接続':'マイク接続にはAPIキーが必要です'}</button></form>}
+ {modal==='セッション履歴'&&<><p>このタブで終了したセッション（再読み込みで消去）</p>{!history.length&&'履歴はまだありません'}{history.map((s,i)=><button className="border" key={i} onClick={()=>show('#'+i)}><Clock3/>{s.title}　{duration(s.seconds)}</button>)}</>}
+ {modal.startsWith('#')&&<Transcript messages={history[Number(modal.slice(1))].messages}/>}
+ </div></div>}
+ </>
+}
