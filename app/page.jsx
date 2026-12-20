@@ -104,6 +104,7 @@ export default function Page(){
    try{await navigator.clipboard.writeText(advice.line);copy(true);clearTimeout(timer.current);timer.current=setTimeout(()=>copy(false),1800)}
    catch{warn('コピーできませんでした。文章を選択してコピーしてください。')}
  }
+ const providerName={azure:'Azure OpenAI',openai:'OpenAI'}[status?.provider]||'接続先未設定'
  const ModeIcon=mode==='営業'?BriefcaseBusiness:GraduationCap
  return <>
  <header><div className="bar">
@@ -161,14 +162,16 @@ export default function Page(){
  {modal==='タイトルを編集'&&<form onSubmit={e=>{e.preventDefault();const title=e.target.elements.title.value.trim();if(title){update({title});show('')}}}><input name="title" autoFocus required maxLength={50} defaultValue={title}/><button className="solid">保存</button></form>}
  {modal==='セッションを終了'&&<><p>会話を停止し、このタブの履歴に保存します。再読み込みで履歴は消去されます。</p><button className="finish" onClick={()=>{stop();end(true);show('')}}>終了する</button></>}
  {modal==='プロフィール'&&<p>YT　ゲストユーザー<br/>会話履歴はこのタブ内のみで保持されます。</p>}
- {modal==='設定'&&<><p>OpenAI API　{status?.ready?'キー設定済み':'未設定'}<br/>音声　{status?.realtime||'gpt-realtime'}<br/>助言・検索　{status?.model||'gpt-6.2'}</p><p>デモではサンプルの会話と定型の助言を使います。実際の接続にはサーバーで OPENAI_API_KEY を設定してください。</p><button className="solid" onClick={()=>show('新規セッション')}>新規セッション</button></>}
+ {modal==='設定'&&<><p>{providerName}　{status?.ready?'設定済み':'未設定'}<br/>音声　{status?.realtime||'—'}<br/>文字起こし　{status?.transcribe||'—'}<br/>助言・検索　{status?.model||'—'}</p>
+ {status?.error&&<p style={{overflowWrap:'anywhere'}}>{status.error}</p>}
+ <p>デモではサンプルの会話と定型の助言を使います。接続先はサーバーの AI_PROVIDER で変更できます。</p><button className="solid" onClick={()=>show('新規セッション')}>新規セッション</button></>}
  {['新規セッション','モードを選択'].includes(modal)&&<form onSubmit={e=>{e.preventDefault();start(e.target.elements.mode.value,e.nativeEvent.submitter.value==='live',e.target.elements.name.value.trim())}}>
  <p>現在の会話を履歴に残し、新しく開始します。</p>
  <select name="mode" defaultValue={mode}><option>営業</option><option>面接</option></select>
  <input name="name" placeholder="タイトル（任意）" maxLength={50}/>
  <button className="border" value="demo">デモを開始</button>
- <p>マイク接続では音声と会話をOpenAIに送信します。Web検索に検索語を利用します。参加者の同意を得てください。</p>
- <button className="solid" disabled={!status?.ready} value="live"><Mic/>{status?.ready?'同意を確認してマイク接続':'マイク接続にはAPIキーが必要です'}</button></form>}
+ <p>マイク接続では音声と会話を{providerName}に送信します。Web検索に検索語を利用します。参加者の同意を得てください。</p>
+ <button className="solid" disabled={!status?.ready} value="live"><Mic/>{status?.ready?'同意を確認してマイク接続':'マイク接続にはAPI設定が必要です'}</button></form>}
  {modal==='セッション履歴'&&<><p>このタブで終了したセッション（再読み込みで消去）</p>{!history.length&&'履歴はまだありません'}{history.map((s,i)=><button className="border" key={i} onClick={()=>show('#'+i)}><Clock3/>{s.title}　{duration(s.seconds)}</button>)}</>}
  {modal.startsWith('#')&&<Transcript messages={history[Number(modal.slice(1))].messages}/>}
  </div></div>}
