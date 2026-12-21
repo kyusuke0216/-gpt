@@ -143,7 +143,7 @@ class TestAPI(unittest.TestCase):
         payload = post.call_args.kwargs["json"]
         self.assertEqual(payload["transport"], {"type":"webrtc","sdp":"offer"})
         self.assertEqual(payload["session"]["model"], "gpt-live-1.1")
-        self.assertIn("応募者", payload["session"]["instructions"])
+        self.assertIn("面接官だけ", payload["session"]["instructions"])
         self.assertFalse(payload["session"]["store"])
         self.assertNotIn("audio", payload["session"])
 
@@ -176,13 +176,29 @@ class TestAPI(unittest.TestCase):
     def test_live_multi_speaker_instructions(self, request):
         self.configure(OPENAI_API_KEY="key")
         request.return_value = httpx.Response(200, json={"transport":{"sdp":"answer"}})
-        for mode, role, excluded in [("営業", "営業担当者", "面接官"), ("面接", "応募者", "顧客")]:
+        for mode, role, excluded in [("営業", "営業担当者", "面接官"), ("面接", "面接官だけ", "顧客")]:
             with self.subTest(mode=mode):
                 response = self.client.post("/api/connect", json={"mode":mode, "sdp":"offer"})
                 self.assertEqual(response.status_code, 200)
                 session = request.call_args.kwargs["json"]["session"]
-                for phrase in (role, "2人以上", "第三者", "会話全体", "本人が話している間",
-                               "未回答の質問", "話者が不明", "繰り返さない"):
+                specific = ("本人が話している間", "未回答の質問") if mode == "営業" else ("話者ラベルなし", "短い質問文")
+                for phrase in (role, "2人以上", "第三者", "会話全体", "話者が不明", "繰り返さない", *specific):
                     self.assertIn(phrase, session["instructions"])
                 self.assertNotIn(excluded, session["instructions"])
                 self.assertEqual(session["speech_eagerness"], "high")
+
+    @patch.object(main, "request")
+    def test_interviewer_advice_and_realtime(self, request):
+        request.return_value = httpx.Response(200,text="answer")
+        self.client.post("/api/connect",json={"mode":"面接","sdp":"offer"})
+        session = json.loads(request.call_args.kwargs["files"]["session"][1])
+        self.assertIn("面接官", session["instructions"])
+        self.assertEqual([t["name"] for t in session["tools"]], ["advice"])
+        part = {"type":"output_text","text":'{"line":"何を工夫しましたか？","points":[]}'}
+        request.return_value = httpx.Response(200,json={"output":[{"type":"message","content":[part]}]})
+        r = self.client.post("/api/tools/advice",json={"mode":"面接","query":"業務を改善しました"})
+        self.assertEqual(r.status_code,200)
+        prompt = request.call_args.kwargs["json"]["instructions"]
+        self.assertIn("面接官が次に聞く", prompt)
+        self.assertIn("話者ラベルなし", prompt)
+        self.assertNotIn("回答候補を最優先", prompt)

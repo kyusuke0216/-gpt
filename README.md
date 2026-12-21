@@ -1,6 +1,6 @@
 # TalkPilot
 
-営業担当者と面接を受ける応募者向けの会話支援アプリ。Next.js / React と Python / FastAPI を使用します。
+営業担当者と面接官向けの会話支援アプリ。Next.js / React と Python / FastAPI を使用します。
 
 ## Docker Compose で起動
 
@@ -74,11 +74,17 @@ FastAPI は `POST /v1/live/sessions` で WebRTC の接続を仲介し、ブラ�
 
 ### GPT-Live の事前指示
 
-セッション開始時に共通の `backend/prompts/live.txt` と、営業用の `sales.txt` または面接用の `interview.txt` を組み合わせます。複数人のやり取りを聞き、営業担当者または応募者だけに次の一言を提案します。指示は通常の GPT-Live 接続と対面モードの両方で有効です。声の照合は対面モードで登録した2人が対象です。
+営業では `backend/prompts/live.txt` と `sales.txt` を組み合わせます。面接では `backend/prompts/interview.txt` を使用し、応募者の回答を代筆せず、面接官が次に聞ける質問を提案します。詳細な助言も面接官向けに質問の狙い、確認できたこと、追加確認点を提示します。
+
+### 面接の文字起こしと助言履歴
+
+「新規セッション」から「面接（面接官向け）」を選びます。面接では声の登録や照合を行いません。マイク音声と手入力を話者名なしで発言順に表示し、会話の内容から未確認の点を探します。
+
+営業・面接ともに、GPT-Live の最新の助言を上部に表示し、過去の助言を同じ画面に新しい順で残します。文字の断片は一つの助言にまとめ、応答の間隔で区切ります。終了後は「履歴」からセッションを選び「GPT-Live の助言」と「会話履歴」を切り替えられます。保存範囲は同じタブのメモリ内で、再読み込みやタブを閉じると消えます。
 
 指示を編集した場合は新規セッションから反映されます。Docker Compose では先に `docker compose up -d --build backend` を実行してください。
 
-### マイク1本での対面モード（GPT-Live、2人用）
+### 営業専用の対面モード（GPT-Live、2人用）
 
 1. 更新後は `docker compose up -d --build --wait` を実行します。ビルド中に [Sherpa-ONNX の公開モデル](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) から WeSpeaker ResNet34 LM（約26 MB）を取得し、SHA-256 を検証します。Docker を使わない場合は上記の `python -m backend.speakers` で取得します。
 2. 相手の同意を得て「新規セッション」→「同意を確認して対面の話者登録へ」を選択します。自分、相手が同じマイクに向かって一人ずつ4秒ずつ話し、「話者分離を開始」を押します。通常のマイク接続では話者分離を行いません。
