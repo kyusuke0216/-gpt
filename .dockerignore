@@ -4,5 +4,3 @@
 !next.config.mjs
 !package.json
 !package-lock.json
-!public/
-!public/**

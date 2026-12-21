@@ -1,6 +1,5 @@
 *
 !requirements.txt
 !main.py
-!speakers.py
 !prompts/
 !prompts/*.txt
