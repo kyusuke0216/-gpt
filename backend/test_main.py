@@ -171,3 +171,18 @@ class TestAPI(unittest.TestCase):
 
     def test_no_identity_for_silence(self):
         self.assertIsNone(main.speakers.embedding(bytes(48000)))
+
+    @patch.object(main, "request")
+    def test_live_multi_speaker_instructions(self, request):
+        self.configure(OPENAI_API_KEY="key")
+        request.return_value = httpx.Response(200, json={"transport":{"sdp":"answer"}})
+        for mode, role, excluded in [("営業", "営業担当者", "面接官"), ("面接", "応募者", "顧客")]:
+            with self.subTest(mode=mode):
+                response = self.client.post("/api/connect", json={"mode":mode, "sdp":"offer"})
+                self.assertEqual(response.status_code, 200)
+                session = request.call_args.kwargs["json"]["session"]
+                for phrase in (role, "2人以上", "第三者", "会話全体", "本人が話している間",
+                               "未回答の質問", "話者が不明", "繰り返さない"):
+                    self.assertIn(phrase, session["instructions"])
+                self.assertNotIn(excluded, session["instructions"])
+                self.assertEqual(session["speech_eagerness"], "high")

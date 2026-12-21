@@ -2,6 +2,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal
 
 import httpx
@@ -108,6 +109,17 @@ async def request(path, *, token=None, **kwargs):
         raise HTTPException(502, f"{settings.provider} API に接続できません")
 
 
+PROMPTS = Path(__file__).with_name("prompts")
+
+
+def live_instructions(mode: Mode) -> str:
+    role = "sales.txt" if mode == "営業" else "interview.txt"
+    return "\n\n".join(
+        (PROMPTS / name).read_text(encoding="utf-8").strip()
+        for name in ("live.txt", role)
+    )
+
+
 class Offer(BaseModel):
     mode: Mode
     voiceApi: Literal["live", "realtime"] | None = None
@@ -119,19 +131,11 @@ async def connect(data: Offer):
     if data.voiceApi and data.voiceApi != settings.voice_api:
         raise HTTPException(409, "音声設定が変更されました。画面を再読み込みしてください")
     if settings.voice_api == "live":
-        role = "営業担当者" if data.mode == "営業" else "面接を受ける応募者"
         session = {
             "model": settings.realtime,
             "store": False,
             "speech_eagerness": "high",
-            "instructions": (
-                f"あなたは{role}の日本語の会話コーチです。最初の発話を待ってください。"
-                "会話の要点や質問が分かり次第、本人が次に言える自然な一言を短く即答してください。"
-                "前置きや相づちは不要です。話が続いたら新しい内容に合わせてください。"
-                "不明な事実、金額、経歴は作らず、必要なら確認質問を提案してください。"
-                "通常の応答は自分で行い、詳しい助言を明示的に求められた場合だけ委任してください。"
-                "外部検索が必要な場合は画面のWeb検索を案内してください。"
-            ),
+            "instructions": live_instructions(data.mode),
             "delegation": {"type": "client"},
         }
         result = await request("live/sessions", json={

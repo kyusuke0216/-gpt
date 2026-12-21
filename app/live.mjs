@@ -103,13 +103,13 @@ export function liveChannel({channel, onInput, onOutput, onProgress, onError, on
         playback()
         onSpeaker(me)
         if(me!==null)send({type:'session.thinking.append',delegation_id:null,
-          content:me?'現在は本人が発言中です。新たな提案は控えてください。':'現在は相手が発言中です。本人の次の一言を提案し、相手の質問には回答候補を優先してください。'})
+          content:me?'現在は本人が発言中です。新たな提案は控えてください。':'現在は相手が発言中です。有益な提案がある場合だけ、未回答の質問への回答候補を優先してください。'})
       }
       if(me!==null)speakerTimer=setTimeout(resetSpeaker,2200)
     },
     prioritize(){
       if(!selfSpeaking)send({type:'session.instructions.append',delegation_id:null,
-        content:'直前の相手の質問に対し、本人がそのまま使える回答候補を最優先で短く提案してください。分からない事実は補わないでください。'})
+        content:'直前の相手の質問が未回答で本人が話していない場合だけ、短い回答候補を優先してください。分からない事実は補わないでください。'})
     },
     open() {
       if (!started) startupTimer = setTimeout(() => {

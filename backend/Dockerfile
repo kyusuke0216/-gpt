@@ -10,6 +10,7 @@ RUN --mount=type=secret,id=ca_bundle \
     if [ -f /run/secrets/ca_bundle ]; then export SSL_CERT_FILE=/run/secrets/ca_bundle; fi && \
     python -m backend.speakers
 COPY --chown=10001:10001 main.py ./backend/main.py
+COPY --chown=10001:10001 prompts/ ./backend/prompts/
 USER 10001:10001
 EXPOSE 8100
 CMD ["python", "-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8100"]

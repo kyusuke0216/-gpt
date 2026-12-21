@@ -72,6 +72,12 @@ APIキーを入力し、各モデルIDを契約で利用可能なものに変更
 
 FastAPI は `POST /v1/live/sessions` で WebRTC の接続を仲介し、ブラウザには SDP 応答だけを返します。Live の文字起こしには `TRANSCRIBE_MODEL` を使いません。利用できる Live モデルはアカウントにより異なります。接続に失敗した場合に他のモデルへ自動で切り替えることはありません。
 
+### GPT-Live の事前指示
+
+セッション開始時に共通の `backend/prompts/live.txt` と、営業用の `sales.txt` または面接用の `interview.txt` を組み合わせます。複数人のやり取りを聞き、営業担当者または応募者だけに次の一言を提案します。指示は通常の GPT-Live 接続と対面モードの両方で有効です。声の照合は対面モードで登録した2人が対象です。
+
+指示を編集した場合は新規セッションから反映されます。Docker Compose では先に `docker compose up -d --build backend` を実行してください。
+
 ### マイク1本での対面モード（GPT-Live、2人用）
 
 1. 更新後は `docker compose up -d --build --wait` を実行します。ビルド中に [Sherpa-ONNX の公開モデル](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) から WeSpeaker ResNet34 LM（約26 MB）を取得し、SHA-256 を検証します。Docker を使わない場合は上記の `python -m backend.speakers` で取得します。
