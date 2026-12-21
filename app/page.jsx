@@ -1,6 +1,6 @@
 'use client'
 import {useState,useEffect,useRef} from 'react'
-import {AudioLines,History,Settings,BriefcaseBusiness,ChevronDown,Pencil,Pause,Play,Square,MessagesSquare,UserRound,SendHorizontal,Sparkles,Copy,RefreshCw,Lightbulb,HeartHandshake,Target,Search,Globe,Plus,X,Check,Mic,MicOff,GraduationCap,ArrowUp,MessageCircle,Clock3} from 'lucide-react'
+import {Volume2,VolumeX,AudioLines,History,Settings,BriefcaseBusiness,ChevronDown,Pencil,Pause,Play,Square,MessagesSquare,UserRound,SendHorizontal,Sparkles,Copy,RefreshCw,Lightbulb,HeartHandshake,Target,Search,Globe,Plus,X,Check,Mic,MicOff,GraduationCap,ArrowUp,MessageCircle,Clock3} from 'lucide-react'
 import {samples,demo} from './data'
 import {microphone,post} from './realtime'
 
@@ -23,6 +23,8 @@ function Transcript({messages,partial}){
 export default function Page(){
  const [session,set]=useState(()=>demo('営業'))
  const {title,mode,messages,seconds,advice,live}=session
+ const [sound,setSound]=useState(false)
+ const isLiveAPI=live&&session.voiceApi==='live'
  const [phase,setPhase]=useState('接続中…'),[partial,setPartial]=useState('')
  const [paused,pause]=useState(false),[ended,end]=useState(false),[muted,mute]=useState(false)
  const [modal,show]=useState(''),[tab,select]=useState('advice'),[input,type]=useState(''),[me,speaker]=useState(true)
@@ -37,7 +39,7 @@ export default function Page(){
    return ()=>mic.current?.close()
  },[])
  useEffect(()=>{
-   mic.current?.enable(!paused&&!muted)
+   mic.current?.enable(!paused&&!muted,paused)
    if(paused||ended)return
    const tick=setInterval(()=>set(s=>({...s,seconds:s.seconds+1})),1000)
    return ()=>clearInterval(tick)
@@ -51,6 +53,22 @@ export default function Page(){
    const time=new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})
    set(s=>({...s,messages:[...s.messages,{text,me,time}]}))
  }
+ function liveInput(text,id){
+   set(s=>{
+     const last=s.messages.at(-1)
+     const messages=last?.inputId===id
+       ? [...s.messages.slice(0,-1),{...last,text}]
+       : [...s.messages,{inputId:id,me:null,text,time:new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})}]
+     return {...s,messages}
+   })
+ }
+ function liveOutput(delta,fresh){
+   set(s=>({...s,reply:(fresh?'':s.reply||'')+delta}))
+ }
+ function toggleSound(){
+   mic.current?.setSound(!sound)
+   setSound(!sound)
+ }
  function stop(){
    serial.current++
    mic.current?.close()
@@ -63,9 +81,14 @@ export default function Page(){
    const fresh=demo(m)
    if(name)fresh.title=name
    setPhase('接続中…');setPartial('')
-   if(real)Object.assign(fresh,{title:name||m+'セッション',live:true,messages:[],seconds:0,advice:null})
+   setSound(false)
+   if(real)Object.assign(fresh,{voiceApi:status?.voiceApi,title:name||m+'セッション',live:true,messages:[],seconds:0,advice:null})
    set(fresh);show('');end(false);pause(false);mute(false);warn('');type('');ask('');answer(null);select('advice');switchTo(false)
-   if(real)mic.current=microphone(m,t=>add(t,null),run,msg=>{warn(msg);mic.current?.close();mic.current=null;setPhase('接続中…');setPartial('');pause(true)},(label,text)=>{setPhase(label);setPartial(text)},warn)
+   if(real)mic.current=microphone(m,t=>add(t,null),run,msg=>{
+     warn(msg);mic.current?.close();mic.current=null;setPhase('接続中…');setPartial('');pause(true)
+   },(label,text)=>{setPhase(label);setPartial(text)},warn,{
+     voiceApi:fresh.voiceApi,onInput:liveInput,onOutput:liveOutput
+   })
  }
  async function run(tool,q=''){
    const id=++serial.current
@@ -100,8 +123,8 @@ export default function Page(){
    if(!input.trim())return
    add(input.trim(),me);run('advice',(me?'自分':'相手')+'：'+input.trim());type('')
  }
- async function duplicate(){
-   try{await navigator.clipboard.writeText(advice.line);copy(true);clearTimeout(timer.current);timer.current=setTimeout(()=>copy(false),1800)}
+ async function duplicate(text){
+   try{await navigator.clipboard.writeText(text);copy(true);clearTimeout(timer.current);timer.current=setTimeout(()=>copy(false),1800)}
    catch{warn('コピーできませんでした。文章を選択してコピーしてください。')}
  }
  const providerName={azure:'Azure OpenAI',openai:'OpenAI'}[status?.provider]||'接続先未設定'
@@ -120,7 +143,7 @@ export default function Page(){
  <button className="mode" onClick={()=>show('モードを選択')}><ModeIcon/>{mode}<ChevronDown size={14}/></button>
  <h1>{title}</h1><button title="タイトルを編集" onClick={()=>show('タイトルを編集')}><Pencil size={16}/></button></div>
  <div className="controls">
- <button className="demo" onClick={()=>show('設定')}>{live?'マイク入力':'デモモード'}</button>
+ <button className="demo" onClick={()=>show('設定')}>{live?(isLiveAPI?'GPT-Live':'マイク入力'):'デモモード'}</button>
  <span className={'timer '+(paused||ended?'idle':'')}><i/>{duration(seconds)}</span>
  {ended?<button className="solid" onClick={()=>show('新規セッション')}>新規セッション</button>:<>
  <button className="border" disabled={live&&paused&&!mic.current} onClick={()=>pause(!paused)}>{paused?<Play/>:<Pause/>}{paused?'再開':'一時停止'}</button>
@@ -144,17 +167,26 @@ export default function Page(){
  <button className={tab==='search'?'chosen':''} onClick={()=>select('search')}><Search/>{live?'Web検索':'会話検索'}</button></div>
  <div className="body" aria-live="polite">
  {tab==='advice'?<>
- <article><Wave/><div className="lead"><h3><MessageCircle/>次の一言</h3>
- {advice&&<button onClick={duplicate} title="コピー">{copied?<Check/>:<Copy/>}{copied?'コピーしました':''}</button>}</div>
- <p>{busy==='advice'?'アドバイスを生成中…':advice?.line||'会話に合わせて次の一言を提案します。'}</p></article>
- <h2 className="points"><Lightbulb/>会話のポイント</h2>
+ {isLiveAPI&&<article className="liveAnswer"><Wave/>
+ <div className="lead"><h3><AudioLines/>GPT-Live の応答</h3>
+ <div className="liveButtons">
+ {session.reply&&<button onClick={()=>duplicate(session.reply)} title="応答をコピー">{copied?<Check/>:<Copy/>}</button>}
+ <button type="button" aria-label="音声出力" aria-pressed={sound} disabled={ended||paused} onClick={toggleSound}>
+ {sound?<Volume2/>:<VolumeX/>}音声{sound?'オン':'オフ'}</button>
+ </div></div>
+ <p>{session.reply||'マイクに話しかけると、ここに応答が表示されます。'}</p></article>}
+ {(!isLiveAPI||advice||busy==='advice')&&<article><Wave/><div className="lead"><h3><MessageCircle/>次の一言</h3>
+ {advice&&<button onClick={()=>duplicate(advice.line)} title="コピー">{copied?<Check/>:<Copy/>}{copied?'コピーしました':''}</button>}</div>
+ <p>{busy==='advice'?'アドバイスを生成中…':advice?.line||'会話に合わせて次の一言を提案します。'}</p></article>}
+ {(!isLiveAPI||advice)&&<h2 className="points"><Lightbulb/>会話のポイント</h2>}
+ {isLiveAPI&&!advice&&!busy&&<p className="liveHint">詳しい助言が必要なときは、下のボタンから会話のポイントを確認できます。</p>}
  {advice?.points.map(({title,body},i)=>{const Icon=icons[i];return <div key={i} className={'tip tip'+i}><span><Icon size={20}/></span><div><h3>{title}</h3><p>{body}</p></div></div>})}
  </>:<>
  <form className="search" onSubmit={e=>{e.preventDefault();if(query.trim())run('search',query.trim())}}><input aria-label="検索" value={query} onChange={e=>ask(e.target.value)} placeholder={live?'Webで調べたいことを入力':'会話内のキーワードを入力'}/><button className="send" title="検索"><ArrowUp/></button></form>
  {busy==='search'?<p>検索中…</p>:result?<div className="results">{result.output}{Object.entries(result.sources).map(([url,title])=><a key={url} href={url} target="_blank" rel="noreferrer"><Globe/>{title}</a>)}</div>:<p className="empty">{live?'検索語をWeb検索ツールに送信します。':'デモでは会話履歴を検索できます。Web検索はマイク接続時に利用できます。'}</p>}
  </>}
  </div>
- {tab==='advice'&&<button className="refresh border" disabled={!!busy||!messages.length} onClick={()=>run('advice')}><RefreshCw size={16}/>アドバイスを更新</button>}
+ {tab==='advice'&&<button className="refresh border" disabled={!!busy||!messages.length} onClick={()=>run('advice')}><RefreshCw size={16}/>{isLiveAPI&&!advice?'詳しいアドバイスを取得':'アドバイスを更新'}</button>}
  </section></div>
  </main>
  {modal&&<div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)show('')}}><div role="dialog" aria-modal="true" aria-label={modal}>
@@ -162,7 +194,7 @@ export default function Page(){
  {modal==='タイトルを編集'&&<form onSubmit={e=>{e.preventDefault();const title=e.target.elements.title.value.trim();if(title){update({title});show('')}}}><input name="title" autoFocus required maxLength={50} defaultValue={title}/><button className="solid">保存</button></form>}
  {modal==='セッションを終了'&&<><p>会話を停止し、このタブの履歴に保存します。再読み込みで履歴は消去されます。</p><button className="finish" onClick={()=>{stop();end(true);show('')}}>終了する</button></>}
  {modal==='プロフィール'&&<p>YT　ゲストユーザー<br/>会話履歴はこのタブ内のみで保持されます。</p>}
- {modal==='設定'&&<><p>{providerName}　{status?.ready?'設定済み':'未設定'}<br/>音声　{status?.realtime||'—'}<br/>文字起こし　{status?.transcribe||'—'}<br/>助言・検索　{status?.model||'—'}</p>
+ {modal==='設定'&&<><p>{providerName}　{status?.ready?'設定済み':'未設定'}<br/>音声　{status?.realtime||'—'}<br/>文字起こし　{status?.voiceApi==='live'?'GPT-Live 内蔵':status?.transcribe||'—'}<br/>助言・検索　{status?.model||'—'}</p>
  {status?.error&&<p style={{overflowWrap:'anywhere'}}>{status.error}</p>}
  <p>デモではサンプルの会話と定型の助言を使います。接続先はサーバーの AI_PROVIDER で変更できます。</p><button className="solid" onClick={()=>show('新規セッション')}>新規セッション</button></>}
  {['新規セッション','モードを選択'].includes(modal)&&<form onSubmit={e=>{e.preventDefault();start(e.target.elements.mode.value,e.nativeEvent.submitter.value==='live',e.target.elements.name.value.trim())}}>
@@ -170,6 +202,7 @@ export default function Page(){
  <select name="mode" defaultValue={mode}><option>営業</option><option>面接</option></select>
  <input name="name" placeholder="タイトル（任意）" maxLength={50}/>
  <button className="border" value="demo">デモを開始</button>
+ {status?.voiceApi==='live'&&<p>GPT-Live の応答は文字で表示します。音声の再生は初期オフです。再生しない場合も音声が生成され、利用料がかかります。</p>}
  <p>マイク接続では音声と会話を{providerName}に送信します。Web検索に検索語を利用します。参加者の同意を得てください。</p>
  <button className="solid" disabled={!status?.ready} value="live"><Mic/>{status?.ready?'同意を確認してマイク接続':'マイク接続にはAPI設定が必要です'}</button></form>}
  {modal==='セッション履歴'&&<><p>このタブで終了したセッション（再読み込みで消去）</p>{!history.length&&'履歴はまだありません'}{history.map((s,i)=><button className="border" key={i} onClick={()=>show('#'+i)}><Clock3/>{s.title}　{duration(s.seconds)}</button>)}</>}

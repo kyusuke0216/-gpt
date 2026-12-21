@@ -1,14 +1,23 @@
+import { liveChannel } from './live.mjs'
+
 export async function post(path,body,plain=false) {
   const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
   if(!r.ok) throw Error((await r.json().catch(()=>null))?.detail || 'APIへの接続に失敗しました')
   return plain?r.text():r.json()
 }
 
-export function microphone(mode,onText,onTool,onError,onProgress,onWarning){
+export function microphone(mode,onText,onTool,onError,onProgress,onWarning,options={}){
   const pc=new RTCPeerConnection()
   const dc=pc.createDataChannel('oai-events')
+  const voiceApi=options.voiceApi||'realtime'
+  const live=voiceApi==='live'?liveChannel({
+    channel:dc, onInput:options.onInput, onOutput:options.onOutput,
+    onProgress, onError, onWarning, onTool
+  }):null
+  if(live) pc.ontrack=event=>{if(!closed)live.track(event)}
   let stream,closed=false,enabled=true
   function close(){
+    live?.close()
     closed=true
     clearTimeout(watchdog)
     stream?.getTracks().forEach(t=>t.stop())
@@ -28,7 +37,7 @@ export function microphone(mode,onText,onTool,onError,onProgress,onWarning){
   function waiting(){
     progress('発話待ち','音声未検出・マイクを確認')
   }
-  dc.onopen=()=>{if(!closed)waiting()}
+  dc.onopen=()=>{if(!closed)live?live.open():waiting()}
   dc.onclose=()=>{if(!closed)onError("音声接続が切れました")}
   async function invoke(call){
     if(!call.call_id||calls.has(call.call_id))return
@@ -47,6 +56,7 @@ export function microphone(mode,onText,onTool,onError,onProgress,onWarning){
   dc.onmessage=({data})=>{
     if(closed)return
     const event=JSON.parse(data)
+    if(live)return live.receive(event)
     const {type,item_id,response}=event
     if(type==='input_audio_buffer.speech_started'){
       speaking=true
@@ -90,7 +100,7 @@ export function microphone(mode,onText,onTool,onError,onProgress,onWarning){
   }
   async function start(){
     try{
-      stream=await navigator.mediaDevices.getUserMedia({audio:true})
+      stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})
       if(closed)return close()
       const track=stream.getAudioTracks()[0]
       track.onended=()=>{if(!closed)onError("マイクの入力が終了しました")}
@@ -98,7 +108,7 @@ export function microphone(mode,onText,onTool,onError,onProgress,onWarning){
       pc.addTrack(track,stream)
       const offer=await pc.createOffer()
       await pc.setLocalDescription(offer)
-      const sdp=await post('connect',{mode,sdp:offer.sdp},true)
+      const sdp=await post('connect',{mode,voiceApi,sdp:offer.sdp},true)
       if(!closed)await pc.setRemoteDescription({type:'answer',sdp})
     }catch(e){
       if(!closed)onError(e.name==='NotAllowedError'?'マイクの使用を許可してください':e.message)
@@ -106,5 +116,14 @@ export function microphone(mode,onText,onTool,onError,onProgress,onWarning){
     }
   }
   start()
-  return {close,enable(value){if(!enabled&&value&&!closed&&dc.readyState==="open")waiting();enabled=value;stream?.getTracks().forEach(t=>t.enabled=value)}}
+  return {
+    close,
+    setSound(value){live?.setSound(value)},
+    enable(value,paused=false){
+      if(!live&&!enabled&&value&&!closed&&dc.readyState==='open')waiting()
+      live?.pause(paused)
+      enabled=value
+      stream?.getTracks().forEach(t=>t.enabled=value)
+    }
+  }
 }

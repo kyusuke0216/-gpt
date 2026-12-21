@@ -18,6 +18,8 @@ services:
     environment:
       AI_PROVIDER: ${AI_PROVIDER:-openai}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_VOICE_API: ${OPENAI_VOICE_API:-live}
+      LIVE_MODEL: ${LIVE_MODEL:-gpt-live-1.1}
       REALTIME_MODEL: ${REALTIME_MODEL:-gpt-realtime}
       TOOL_MODEL: ${TOOL_MODEL:-gpt-6.2}
       TRANSCRIBE_MODEL: ${TRANSCRIBE_MODEL:-gpt-4o-mini-transcribe}

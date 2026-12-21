@@ -22,17 +22,25 @@ class Settings:
     realtime: str
     transcribe: str
     error: str = ""
+    voice_api: str = "realtime"
 
 
 def load_settings():
     provider = os.getenv("AI_PROVIDER", "openai").strip().lower()
     if provider == "openai":
         key = os.getenv("OPENAI_API_KEY", "").strip()
+        api = (os.getenv("OPENAI_VOICE_API") or "live").strip().lower()
+        error = "" if key else "OPENAI_API_KEY が未設定です"
+        if api not in {"live", "realtime"}:
+            error = "OPENAI_VOICE_API は live または realtime を指定してください"
+        if api == "live":
+            voice = os.getenv("LIVE_MODEL") or "gpt-live-1.1"
+            transcribe = ""
+        else:
+            voice = os.getenv("REALTIME_MODEL") or "gpt-realtime"
+            transcribe = os.getenv("TRANSCRIBE_MODEL") or "gpt-4o-mini-transcribe"
         return Settings(provider, "https://api.openai.com/v1", key,
-                        os.getenv("TOOL_MODEL") or "gpt-6.2",
-                        os.getenv("REALTIME_MODEL") or "gpt-realtime",
-                        os.getenv("TRANSCRIBE_MODEL") or "gpt-4o-mini-transcribe",
-                        "" if key else "OPENAI_API_KEY が未設定です")
+                        os.getenv("TOOL_MODEL") or "gpt-6.2", voice, transcribe, error, api)
     if provider != "azure":
         return Settings("invalid", "", "", "", "", "", "AI_PROVIDER は openai または azure を指定してください")
 
@@ -55,7 +63,7 @@ settings = load_settings()
 
 @app.get("/api/status")
 def status():
-    return dict(ready=not settings.error, provider=settings.provider, model=settings.model,
+    return dict(voiceApi=settings.voice_api, ready=not settings.error, provider=settings.provider, model=settings.model,
                 realtime=settings.realtime, transcribe=settings.transcribe, error=settings.error)
 
 
@@ -81,11 +89,40 @@ async def request(path, *, token=None, **kwargs):
 
 class Offer(BaseModel):
     mode: Mode
+    voiceApi: Literal["live", "realtime"] | None = None
     sdp: str = Field(min_length=1, max_length=100000)
 
 
 @app.post("/api/connect", response_class=PlainTextResponse)
 async def connect(data: Offer):
+    if data.voiceApi and data.voiceApi != settings.voice_api:
+        raise HTTPException(409, "音声設定が変更されました。画面を再読み込みしてください")
+    if settings.voice_api == "live":
+        role = "営業担当者" if data.mode == "営業" else "面接を受ける応募者"
+        session = {
+            "model": settings.realtime,
+            "store": False,
+            "speech_eagerness": "high",
+            "instructions": (
+                f"あなたは{role}の日本語の会話コーチです。最初の発話を待ってください。"
+                "会話の要点や質問が分かり次第、本人が次に言える自然な一言を短く即答してください。"
+                "前置きや相づちは不要です。話が続いたら新しい内容に合わせてください。"
+                "不明な事実、金額、経歴は作らず、必要なら確認質問を提案してください。"
+                "通常の応答は自分で行い、詳しい助言を明示的に求められた場合だけ委任してください。"
+                "外部検索が必要な場合は画面のWeb検索を案内してください。"
+            ),
+            "delegation": {"type": "client"},
+        }
+        result = await request("live/sessions", json={
+            "session": session, "transport": {"type": "webrtc", "sdp": data.sdp}
+        })
+        try:
+            sdp = result.json()["transport"]["sdp"]
+            if not isinstance(sdp, str) or not sdp.strip():
+                raise ValueError()
+            return sdp
+        except (ValueError, KeyError, TypeError):
+            raise HTTPException(502, "GPT-Live の音声接続情報が不正です")
     tools = [
         dict(type="function", name=name, description=desc, parameters={
             "type":"object", "properties":{"query":{"type":"string"}}, "required":["query"]

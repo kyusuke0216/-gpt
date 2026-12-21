@@ -20,7 +20,7 @@ class TestAPI(unittest.TestCase):
         self.addCleanup(override.stop)
 
     def setUp(self):
-        self.configure()
+        self.configure(OPENAI_VOICE_API="realtime")
 
     def test_no_key(self):
         self.assertFalse(self.client.get("/api/status").json()["ready"])
@@ -39,7 +39,7 @@ class TestAPI(unittest.TestCase):
 
     @patch.object(main, "request")
     def test_gpt_transcribe_session(self, request):
-        self.configure(REALTIME_MODEL="gpt-realtime-2.1", TRANSCRIBE_MODEL="gpt-transcribe")
+        self.configure(OPENAI_VOICE_API="realtime", REALTIME_MODEL="gpt-realtime-2.1", TRANSCRIBE_MODEL="gpt-transcribe")
         request.return_value = httpx.Response(200, text="answer")
         self.client.post("/api/connect", json={"mode":"営業", "sdp":"offer"})
         config = json.loads(request.call_args.kwargs["files"]["session"][1])
@@ -117,8 +117,8 @@ class TestAPI(unittest.TestCase):
             self.assertEqual(post.call_args.kwargs["json"]["model"], "tools")
 
     @patch.object(httpx.AsyncClient, "post")
-    def test_openai_default(self, post):
-        self.configure(OPENAI_API_KEY="openai-key", AZURE_OPENAI_API_KEY="unused")
+    def test_openai_realtime(self, post):
+        self.configure(OPENAI_VOICE_API="realtime", OPENAI_API_KEY="openai-key", AZURE_OPENAI_API_KEY="unused")
         url = "https://api.openai.com/v1/realtime/calls"
         post.return_value = httpx.Response(200, request=httpx.Request("POST", url), text="answer")
         response = self.client.post("/api/connect", json={"mode":"営業","sdp":"offer"})
@@ -126,3 +126,34 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(post.call_args.args[0], url)
         self.assertEqual(post.call_args.kwargs["headers"], {"Authorization":"Bearer openai-key"})
         self.assertIn("session", post.call_args.kwargs["files"])
+
+    @patch.object(httpx.AsyncClient, "post")
+    def test_live_default(self, post):
+        self.configure(OPENAI_API_KEY="private-key", REALTIME_MODEL="gpt-realtime-2.1")
+        url = "https://api.openai.com/v1/live/sessions"
+        post.return_value = httpx.Response(200, request=httpx.Request("POST", url),
+            json={"session":{"id":"private-id"}, "transport":{"type":"webrtc","sdp":"answer"}})
+        status = self.client.get("/api/status").json()
+        self.assertEqual(status["voiceApi"], "live")
+        self.assertNotIn("private-key", str(status))
+        resp = self.client.post("/api/connect", json={"mode":"面接","sdp":"offer","voiceApi":"live"})
+        self.assertEqual(resp.text, "answer")
+        self.assertEqual(post.call_args.args[0], url)
+        self.assertEqual(post.call_args.kwargs["headers"], {"Authorization":"Bearer private-key"})
+        payload = post.call_args.kwargs["json"]
+        self.assertEqual(payload["transport"], {"type":"webrtc","sdp":"offer"})
+        self.assertEqual(payload["session"]["model"], "gpt-live-1.1")
+        self.assertIn("応募者", payload["session"]["instructions"])
+        self.assertFalse(payload["session"]["store"])
+        self.assertNotIn("audio", payload["session"])
+
+    @patch.object(main, "request")
+    def test_live_bad_answer_and_stale_ui(self, request):
+        self.configure(OPENAI_API_KEY="key", LIVE_MODEL="gpt-live-1.2")
+        data = {"mode":"営業","sdp":"offer","voiceApi":"realtime"}
+        self.assertEqual(self.client.post("/api/connect",json=data).status_code,409)
+        request.assert_not_called()
+        request.return_value = httpx.Response(200,json={})
+        data["voiceApi"] = "live"
+        self.assertEqual(self.client.post("/api/connect",json=data).status_code,502)
+        self.assertEqual(request.call_args.kwargs["json"]["session"]["model"],"gpt-live-1.2")
