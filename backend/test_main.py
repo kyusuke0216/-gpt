@@ -35,6 +35,19 @@ class TestAPI(unittest.TestCase):
         config = json.loads(request.call_args.kwargs["files"]["session"][1])
         self.assertEqual([t["name"] for t in config["tools"]], ["advice","search"])
 
+        self.assertEqual(config["audio"]["input"]["transcription"]["language"], "ja")
+
+    @patch.object(main, "request")
+    def test_gpt_transcribe_session(self, request):
+        self.configure(REALTIME_MODEL="gpt-realtime-2.1", TRANSCRIBE_MODEL="gpt-transcribe")
+        request.return_value = httpx.Response(200, text="answer")
+        self.client.post("/api/connect", json={"mode":"営業", "sdp":"offer"})
+        config = json.loads(request.call_args.kwargs["files"]["session"][1])
+        self.assertEqual(config["model"], "gpt-realtime-2.1")
+        audio = config["audio"]["input"]
+        self.assertEqual(audio["transcription"], {"model":"gpt-transcribe","languages":["ja"]})
+        self.assertTrue(audio["turn_detection"]["create_response"])
+
     @patch.object(main, "request")
     def test_tools(self, request):
         data = {"mode":"営業","query":"CRM","context":"非公開の会話"}
