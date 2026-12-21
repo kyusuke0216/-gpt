@@ -9,21 +9,21 @@ const icons=[HeartHandshake,Search,Target]
 function Wave(){
  return <svg className="wave" viewBox="0 0 340 90" preserveAspectRatio="none" aria-hidden="true">{Array.from({length:20},(_,i)=><path key={i} d={`M0 ${75+i*2} C120 ${100-i*4},150 ${-43+i*6},235 ${42+i*2} S330 ${54-i*3},370 ${-24+i}`} fill="none" stroke="currentColor" strokeWidth=".7"/>)}</svg>
 }
-function Transcript({messages}){
+function Transcript({messages,partial}){
  const ref=useRef()
- useEffect(()=>{ref.current.scrollTop=ref.current.scrollHeight},[messages])
+ useEffect(()=>{ref.current.scrollTop=ref.current.scrollHeight},[messages,partial])
  return <div className="messages" ref={ref}>
- {!messages.length&&<p className="empty">会話が始まると、ここに文字起こしが表示されます。</p>}
+ {!messages.length&&!partial&&<p className="empty">会話が始まると、ここに文字起こしが表示されます。</p>}
  {messages.map(({text,me,time},i)=><div key={i} className={'row '+(me?'mine':'')}>
  <span className="avatar">{me===null?<Mic/>:<UserRound/>}</span>
  <div className="say"><div className="meta">{me===null?'音声':me?'自分':'相手'} <small>{time}</small></div><div className="bubble">{text}</div></div>
- </div>)}</div>
+ </div>)}{partial&&<div className="row"><span className="avatar"><Mic/></span><div className="say"><div className="meta">認識中</div><div className="bubble">{partial}</div></div></div>}</div>
 }
 
 export default function Page(){
  const [session,set]=useState(()=>demo('営業'))
  const {title,mode,messages,seconds,advice,live}=session
- const [connected,connect]=useState(false)
+ const [phase,setPhase]=useState('接続中…'),[partial,setPartial]=useState('')
  const [paused,pause]=useState(false),[ended,end]=useState(false),[muted,mute]=useState(false)
  const [modal,show]=useState(''),[tab,select]=useState('advice'),[input,type]=useState(''),[me,speaker]=useState(true)
  const [status,configure]=useState(null),[busy,loading]=useState(''),[error,warn]=useState('')
@@ -62,15 +62,15 @@ export default function Page(){
    stop()
    const fresh=demo(m)
    if(name)fresh.title=name
-   connect(false)
+   setPhase('接続中…');setPartial('')
    if(real)Object.assign(fresh,{title:name||m+'セッション',live:true,messages:[],seconds:0,advice:null})
    set(fresh);show('');end(false);pause(false);mute(false);warn('');type('');ask('');answer(null);select('advice');switchTo(false)
-   if(real)mic.current=microphone(m,t=>add(t,null),run,msg=>{warn(msg);mic.current?.close();mic.current=null;connect(false);pause(true)},()=>connect(true))
+   if(real)mic.current=microphone(m,t=>add(t,null),run,msg=>{warn(msg);mic.current?.close();mic.current=null;setPhase('接続中…');setPartial('');pause(true)},(label,text)=>{setPhase(label);setPartial(text)},warn)
  }
  async function run(tool,q=''){
    const id=++serial.current
    const s=latest.current
-   select(tool);warn('');loading(tool)
+   select(tool);loading(tool)
    try{
      let data
      if(s.live){
@@ -131,8 +131,8 @@ export default function Page(){
  <div className={'panels '+(mobile?'support':'')}>
  <section className="chat">
  <div className="head"><h2><MessagesSquare/>会話履歴</h2>
- <div className={'listening '+(paused||ended||muted?'idle':'')}><span>{[6,13,21,11,18,25,13,8,17,11,6].map((v,i)=><b key={i} style={{height:v,animationDelay:-i*.22+'s'}}/>)}</span>{ended?'終了済み':paused?'一時停止中':muted?'ミュート中':live?(connected?'音声入力中':'接続中…'):'セッション中'}</div></div>
- <Transcript messages={messages}/>
+ <div className={'listening '+(paused||ended||muted?'idle':'')}><span>{[6,13,21,11,18,25,13,8,17,11,6].map((v,i)=><b key={i} style={{height:v,animationDelay:-i*.22+'s'}}/>)}</span>{ended?'終了済み':paused?'一時停止中':muted?'ミュート中':live?phase:'セッション中'}</div></div>
+ <Transcript messages={messages} partial={ended?'':partial}/>
  <form className="compose" onSubmit={submit}>
  {live&&<button type="button" title={muted?'ミュート解除':'ミュート'} onClick={()=>mute(!muted)}>{muted?<MicOff/>:<Mic/>}</button>}
  <button className="who" type="button" title="話者を切り替え" onClick={()=>speaker(!me)}>{me?'自分':'相手'}<ChevronDown size={14}/></button>
