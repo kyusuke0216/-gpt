@@ -202,3 +202,31 @@ class TestAPI(unittest.TestCase):
         self.assertIn("面接官が次に聞く", prompt)
         self.assertIn("話者ラベルなし", prompt)
         self.assertNotIn("回答候補を最優先", prompt)
+
+    @patch.object(main, "request")
+    def test_periodic_interview_analysis(self, request):
+        self.configure(OPENAI_API_KEY="key", TOOL_MODEL="other")
+        part = {"type":"output_text","text":'{"line":"どう測りましたか？","reason":"効果を確認"}'}
+        request.return_value = httpx.Response(200,json={"output":[{"type":"message","content":[part]}]})
+        data = {"context":"課題は", "addition":"時間がかかり", "recent":["いつの話ですか？"]}
+        response = self.client.post("/api/interview/analyze", json=data)
+        self.assertEqual(response.json()["line"], "どう測りましたか？")
+        self.assertEqual(request.call_args.args[0],"responses")
+        payload = request.call_args.kwargs["json"]
+        self.assertEqual(payload["model"],"gpt-6.2")
+        self.assertFalse(payload["store"])
+        self.assertEqual(json.loads(payload["input"]),data)
+        self.assertIn("面接官だけ",payload["instructions"])
+        self.assertTrue(payload["text"]["format"]["strict"])
+
+    @patch.object(main, "request")
+    def test_periodic_analysis_guards(self, request):
+        data = {"context":"","addition":"発言","recent":[]}
+        url = "/api/interview/analyze"
+        self.assertEqual(self.client.post(url,json=data).status_code,409)
+        self.configure(OPENAI_API_KEY="key")
+        self.assertEqual(self.client.post(url,json={**data,"addition":" "}).json()["line"],"")
+        self.assertEqual(self.client.post(url,json={**data,"addition":"a"*6001}).status_code,422)
+        request.assert_not_called()
+        request.return_value = httpx.Response(200,json={"output":[]})
+        self.assertEqual(self.client.post(url,json=data).status_code,502)

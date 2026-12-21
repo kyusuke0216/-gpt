@@ -1,8 +1,9 @@
+import { interviewAnalysis } from './interview.mjs'
 import { monitor } from './speakers.mjs'
 import { liveChannel } from './live.mjs'
 
-export async function post(path,body,plain=false) {
-  const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+export async function post(path,body,plain=false,signal) {
+  const r=await fetch('/api/'+path,{method:'POST',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
   if(!r.ok) throw Error((await r.json().catch(()=>null))?.detail || 'APIへの接続に失敗しました')
   return plain?r.text():r.json()
 }
@@ -11,7 +12,12 @@ export function microphone(mode,onText,onTool,onError,onProgress,onWarning,optio
   const pc=new RTCPeerConnection()
   const dc=pc.createDataChannel('oai-events')
   const voiceApi=options.voiceApi||'realtime'
+  const analysis=voiceApi==='live'&&mode==='面接' ? interviewAnalysis({
+    ...options.analysis,
+    analyze:(input,signal)=>post('interview/analyze',input,false,signal)
+  }) : null
   const live=voiceApi==='live'?liveChannel({
+    analysis,
     onSegments:options.onSegments, onSpeaker:options.onSpeaker,
     channel:dc, onInput:options.onInput, onOutput:options.onOutput,
     onProgress, onError, onWarning, onTool
@@ -129,6 +135,7 @@ export function microphone(mode,onText,onTool,onError,onProgress,onWarning,optio
     prioritize(){live?.prioritize()},
     enable(value,paused=false){
       if(!live&&!enabled&&value&&!closed&&dc.readyState==='open')waiting()
+      analysis?.enable(value&&!paused)
       live?.pause(paused)
       matcher?.enable(value)
       enabled=value

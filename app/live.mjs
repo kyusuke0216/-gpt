@@ -1,6 +1,6 @@
 import { speakerTimeline } from './speakers.mjs'
 // Live sends timed transcript fragments, not Realtime's final turn events.
-export function liveChannel({channel, onInput, onOutput, onProgress, onError, onWarning, onTool, onSegments, onSpeaker}) {
+export function liveChannel({channel, onInput, onOutput, onProgress, onError, onWarning, onTool, onSegments, onSpeaker, analysis}) {
   const audio = new Audio()
   audio.muted = true
   let closed = false, started = false, paused = false, sound = false
@@ -52,6 +52,7 @@ export function liveChannel({channel, onInput, onOutput, onProgress, onError, on
         clearTimeout(startupTimer)
         origin = performance.now()
         started = true
+        analysis?.start()
         onProgress('発話待ち', '')
         return
       case 'session.closed':
@@ -64,6 +65,7 @@ export function liveChannel({channel, onInput, onOutput, onProgress, onError, on
     if (paused || !started) return
     if (event.type === 'session.input_transcript.delta' && event.delta) {
       if (event.start_ms - inputEnd > 1000) current = ''
+      analysis?.append((!current && inputId ? '\n' : '') + event.delta)
       if (!current) inputId++
       current += event.delta
       inputEnd = event.end_ms
@@ -137,6 +139,7 @@ export function liveChannel({channel, onInput, onOutput, onProgress, onError, on
       if (closed) return
       send({type:'session.close'})
       closed = true
+      analysis?.close()
       clearTimeout(speakerTimer)
       clearTimeout(startupTimer)
       clearTimeout(inputTimer)

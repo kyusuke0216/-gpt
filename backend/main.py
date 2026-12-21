@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from backend import speakers
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 app = FastAPI()
 Mode = Literal["営業", "面接"]
@@ -206,6 +206,47 @@ def strings(**fields):
 string = {"type":"string"}
 schema = strings(line=string, points={"type":"array","minItems":3,"maxItems":3,
                                       "items":strings(title=string, body=string)})
+
+
+class InterviewWindow(BaseModel):
+    context: str = Field(max_length=6000)
+    addition: str = Field(min_length=1, max_length=6000)
+    recent: list[str] = Field(max_length=10)
+
+
+class InterviewTip(BaseModel):
+    line: str = Field(max_length=200)
+    reason: str = Field(max_length=200)
+
+
+@app.post("/api/interview/analyze")
+async def analyze_interview(data: InterviewWindow):
+    if settings.provider != "openai" or settings.voice_api != "live":
+        raise HTTPException(409, "GPT-Live の面接セッションで利用してください")
+    if not data.addition.strip():
+        return InterviewTip(line="", reason="")
+    if any(len(text)>300 for text in data.recent):
+        raise HTTPException(422, "過去の質問文が長すぎます")
+    payload = {
+        "model": "gpt-6.2", "store": False,
+        "instructions": interview_instructions() + (
+            "\ncontext は直前までの文字起こし、addition は直近の追加分、recent は既に表示した質問です。"
+            "発話の途中でも、追加分から新しい確認点が分かれば、line に面接官がそのまま聞ける質問を一つ、"
+            "reason にその発言に沿った質問の狙いを一文で、各80字以内で返してください。"
+            "既出の質問の言い換え、挨拶だけ、回答済み、文が途中で根拠が不足する場合は両方を空文字にしてください。"
+        ),
+        "input": data.model_dump_json(),
+        "text": {"format": {"type":"json_schema", "name":"interview_tip", "strict":True,
+                            "schema":strings(line=string, reason=string)}}
+    }
+    result = (await request("responses", json=payload)).json()
+    output = "".join(part["text"] for item in result.get("output", [])
+                     if item["type"] == "message" for part in item["content"]
+                     if part["type"] == "output_text")
+    try:
+        return InterviewTip.model_validate_json(output)
+    except ValidationError:
+        raise HTTPException(502, "面接の定期分析結果を取得できませんでした")
 
 
 @app.post("/api/tools/{name}")

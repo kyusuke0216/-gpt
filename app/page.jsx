@@ -1,7 +1,7 @@
 'use client'
 import {useState,useEffect,useRef} from 'react'
 import {Volume2,VolumeX,AudioLines,History,Settings,BriefcaseBusiness,ChevronDown,Pencil,Pause,Play,Square,MessagesSquare,UserRound,SendHorizontal,Sparkles,Copy,RefreshCw,Lightbulb,HeartHandshake,Target,Search,Globe,Plus,X,Check,Mic,MicOff,GraduationCap,ArrowUp,MessageCircle,Clock3} from 'lucide-react'
-import {appendReply} from './replies.mjs'
+import {appendReply,appendAnalysis} from './replies.mjs'
 import VoiceSetup from './VoiceSetup'
 import {isQuestion, mergeTurn} from './speakers.mjs'
 import {samples,demo} from './data'
@@ -30,7 +30,8 @@ function ReplyHistory({items}){
  if(!items.length)return null
  return <div className="replyLog">
  <h2><History/>アドバイス履歴 <small>{items.length}件</small></h2>
- <ol>{items.map(item=><li key={item.id}><time>{item.time}</time><p>{item.text}</p></li>)}</ol>
+ <ol>{items.map(item=><li key={item.id}><time>{item.time}　{item.periodic?'GPT-6.2':'GPT-Live'}</time><p>{item.text}</p>
+ {item.reason&&<div className="tipReason">{item.reason}</div>}</li>)}</ol>
  </div>
 }
 
@@ -38,7 +39,7 @@ function Archive({session}){
  const [adviceView,choose]=useState(Boolean(session.replies?.length))
  return <>
  {session.replies?.length>0&&<div className="archiveTabs">
- <button aria-pressed={adviceView} onClick={()=>choose(true)}>GPT-Live の助言</button>
+ <button aria-pressed={adviceView} onClick={()=>choose(true)}>{session.mode==='面接'?'面接の助言':'GPT-Live の助言'}</button>
  <button aria-pressed={!adviceView} onClick={()=>choose(false)}>会話履歴</button></div>}
  {adviceView?<ReplyHistory items={session.replies}/>:<Transcript messages={session.messages} plain={session.mode==='面接'}/>}
  </>
@@ -50,7 +51,10 @@ export default function Page(){
  const interview=mode==='面接'
  const [draftMode,chooseMode]=useState(mode)
  const replies=session.replies||[]
- const latestReply=replies[0]
+ const latestReply=replies.find(item=>!item.periodic)
+ const latestTip=replies.find(item=>item.periodic)
+ const previous=replies.filter(item=>item!==latestReply&&item!==latestTip)
+ const [analysisState,analysisStatus]=useState('5秒ごとに分析')
  const [setup,prepare]=useState(null)
  const [talker,detect]=useState(null)
  const lastQuestion=useRef(null)
@@ -127,6 +131,15 @@ export default function Page(){
    const time=new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit',second:'2-digit'})
    set(s=>({...s,replies:appendReply(s.replies,delta,fresh,time)}))
  }
+ function analysisResult(result){
+   const time=new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit',second:'2-digit'})
+   set(s=>({...s,replies:appendAnalysis(s.replies,result,time,s.advice?.line)}))
+ }
+ function recentQuestions(){
+   const s=latest.current
+   return [s.advice?.line,...(s.replies||[]).slice(0,9).map(item=>item.text)]
+     .filter(Boolean).map(text=>text.slice(0,300))
+ }
  function toggleSound(){
    mic.current?.setSound(!sound)
    setSound(!sound)
@@ -144,12 +157,13 @@ export default function Page(){
    const fresh=demo(m)
    if(name)fresh.title=name
    setPhase('接続中…');setPartial('')
-   changeTalker(null);lastQuestion.current=null;setSound(false)
+   changeTalker(null);lastQuestion.current=null;setSound(false);analysisStatus('5秒ごとに分析')
    if(real)Object.assign(fresh,{paired:!!profiles,voiceApi:status?.voiceApi,title:name||m+'セッション',live:true,messages:[],seconds:0,advice:null})
    set(fresh);show('');end(false);pause(false);mute(false);warn('');type('');ask('');answer(null);select('advice');switchTo(false)
    if(real)mic.current=microphone(m,t=>add(t,null),(tool,q)=>run(tool,q,true),msg=>{
      warn(msg);mic.current?.close();mic.current=null;setPhase('接続中…');setPartial('');pause(true)
    },(label,text)=>{setPhase(label);setPartial(text)},warn,{
+     analysis:{recent:recentQuestions,onResult:analysisResult,onState:analysisStatus},
      profiles,onSegments:profiles?segments:null,onSpeaker:changeTalker,
      voiceApi:fresh.voiceApi,onInput:liveInput,onOutput:liveOutput
    })
@@ -240,7 +254,7 @@ export default function Page(){
  <div className="body" aria-live="polite">
  {tab==='advice'?<>
  {isLiveAPI&&<article className="liveAnswer"><Wave/>
- <div className="lead"><h3><AudioLines/>{interview?'次の質問':question?'回答候補':'GPT-Live の応答'}</h3>
+ <div className="lead"><h3><AudioLines/>{interview?'GPT-Live の質問':question?'回答候補':'GPT-Live の応答'}</h3>
  <div className="liveButtons">
  {latestReply&&<button onClick={()=>duplicate(latestReply.text)} title="応答をコピー">{copied?<Check/>:<Copy/>}</button>}
  <button type="button" aria-label="音声出力" aria-pressed={sound} disabled={ended||paused} onClick={toggleSound}>
@@ -249,13 +263,20 @@ export default function Page(){
  {session.paired&&!ended&&talker===true&&<small>自分の発言中は提案の更新を控えます</small>}
  {latestReply&&<time>{latestReply.time}</time>}
  <p>{latestReply?.text||(interview?'会話の内容に合わせて、次に深掘りする質問を提案します。':'マイクに話しかけると、ここに応答が表示されます。')}</p></article>}
+ {isLiveAPI&&interview&&<section className="periodicTip">
+ <div className="lead"><h3><Lightbulb/>GPT-6.2 の深掘り質問</h3>
+ <span role="status">{ended?'終了済み':paused||muted?'停止中':analysisState}</span></div>
+ {latestTip?<><time>{latestTip.time}</time><p>{latestTip.text}</p>
+ {latestTip.reason&&<div className="tipReason">{latestTip.reason}</div>}</>
+ :<div className="tipReason">会話が続いていても、新しい確認点が見つかるとここに表示します。</div>}
+ </section>}
  {(!isLiveAPI||advice||busy==='advice')&&<article><Wave/><div className="lead"><h3><MessageCircle/>{interview?(isLiveAPI?'詳細な質問案':'次の質問'):'次の一言'}</h3>
  {advice&&<button onClick={()=>duplicate(advice.line)} title="コピー">{copied?<Check/>:<Copy/>}{copied?'コピーしました':''}</button>}</div>
  <p>{busy==='advice'?'アドバイスを生成中…':advice?.line||'会話に合わせて次の一言を提案します。'}</p></article>}
  {(!isLiveAPI||advice)&&<h2 className="points"><Lightbulb/>{interview?'面接の確認ポイント':'会話のポイント'}</h2>}
  {isLiveAPI&&!advice&&!busy&&<p className="liveHint">詳しい助言が必要なときは、下のボタンから会話のポイントを確認できます。</p>}
  {advice?.points.map(({title,body},i)=>{const Icon=icons[i];return <div key={i} className={'tip tip'+i}><span><Icon size={20}/></span><div><h3>{title}</h3><p>{body}</p></div></div>})}
- {replies.length>1&&<ReplyHistory items={replies.slice(1)}/>}
+ {previous.length>0&&<ReplyHistory items={previous}/>}
  </>:<>
  <form className="search" onSubmit={e=>{e.preventDefault();if(query.trim())run('search',query.trim())}}><input aria-label="検索" value={query} onChange={e=>ask(e.target.value)} placeholder={live?'Webで調べたいことを入力':'会話内のキーワードを入力'}/><button className="send" title="検索"><ArrowUp/></button></form>
  {busy==='search'?<p>検索中…</p>:result?<div className="results">{result.output}{Object.entries(result.sources).map(([url,title])=><a key={url} href={url} target="_blank" rel="noreferrer"><Globe/>{title}</a>)}</div>:<p className="empty">{live?'検索語をWeb検索ツールに送信します。':'デモでは会話履歴を検索できます。Web検索はマイク接続時に利用できます。'}</p>}
@@ -289,6 +310,7 @@ export default function Page(){
  <button className="border" value="demo">デモを開始</button>
  {status?.voiceApi==='live'&&<p>GPT-Live の応答は文字で表示します。音声の再生は初期オフです。再生しない場合も音声が生成され、利用料がかかります。</p>}
  <p>マイク接続では音声と会話を{providerName}に送信します。Web検索に検索語を利用します。参加者の同意を得てください。</p>
+ {draftMode==='面接'&&status?.voiceApi==='live'&&<p>GPT-Live に加え、新しい文字起こしを5秒ごとにGPT-6.2で分析します。定期分析には別途API利用料がかかります。</p>}
  {draftMode==='営業'&&status?.voiceApi==='live'&&<>
  <p>対面モードでは、2人の声をアプリのサーバーでも照合します。相手の質問には詳細な助言を自動生成し、追加のAPI料金がかかります。</p>
  <button className="solid" disabled={!status.ready} value="pair"><UserRound/>同意を確認して対面の話者登録へ</button>
