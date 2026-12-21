@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { liveChannel } from '../app/live.mjs'
 
-function setup(t) {
+function setup(t, options={}) {
   let audio
   const inputs=[], outputs=[], sent=[], warnings=[]
   const saved=globalThis.Audio
@@ -12,6 +12,7 @@ function setup(t) {
     pause(){this.paused=true}
   }
   const live=liveChannel({
+    ...options,
     channel:{readyState:'open',send:data=>sent.push(JSON.parse(data))},
     onInput:(...args)=>inputs.push(args), onOutput:(...args)=>outputs.push(args),
     onError:assert.fail, onWarning:text=>warnings.push(text), onProgress:()=>{},
@@ -63,4 +64,25 @@ test('Only delegated advice returns commentary to the live model',async t=>{
   emit('delegation.created',{delegation:{id:'d',target:'client'}})
   await Promise.resolve()
   assert.deepEqual(sent,[{type:'session.commentary.append',delegation_id:'d',content:'詳細な提案'}])
+})
+
+test('Paired mode keeps instant output, holds it during self speech, resumes for the other person',async t=>{
+  const {emit,live,outputs,sent,audio}=setup(t,{onSegments(){},onSpeaker(){}})
+  live.setSound(true)
+  emit('output_transcript.delta',{delta:'即時',start_ms:0,end_ms:100})
+  assert.equal(outputs.length,1)
+  live.observe(true,performance.now())
+  assert.equal(audio.muted,true)
+  live.prioritize()
+  emit('delegation.created',{delegation:{id:'mine',target:'client'}})
+  emit('output_transcript.delta',{delta:'非表示',start_ms:2200,end_ms:2300})
+  await Promise.resolve()
+  assert.equal(outputs.length,1)
+  assert.equal(sent.length,1)
+  live.observe(false,performance.now())
+  live.prioritize()
+  assert.equal(sent.at(-1).type,'session.instructions.append')
+  emit('output_transcript.delta',{delta:'回答',start_ms:2500,end_ms:2600})
+  assert.equal(audio.muted,false)
+  assert.deepEqual(outputs.at(-1),['回答',true])
 })

@@ -115,3 +115,6 @@ a{display:flex;align-items:center;gap:8px;color:var(--green);margin:12px 0}
 .liveAnswer p{white-space:pre-wrap}
 .liveHint{font-size:13px;color:var(--gray);line-height:1.8}
 @media(max-width:460px){.liveAnswer .lead{flex-wrap:wrap;gap:6px}.liveAnswer h3{font-size:14px}.liveButtons{margin-left:auto}}
+.speakerBar{display:flex;align-items:center;justify-content:space-between;padding:8px 22px;background:#effaf6;color:#086a54;font-size:12px}
+.roleSelect{display:inline-block;cursor:pointer;margin:0;padding:2px 4px;width:auto;font-size:13px;color:var(--green);border-radius:5px;background:#edfaf5}
+.script{background:#ecf8f3;padding:14px;border-radius:10px}

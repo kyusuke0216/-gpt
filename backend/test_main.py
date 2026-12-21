@@ -157,3 +157,17 @@ class TestAPI(unittest.TestCase):
         data["voiceApi"] = "live"
         self.assertEqual(self.client.post("/api/connect",json=data).status_code,502)
         self.assertEqual(request.call_args.kwargs["json"]["session"]["model"],"gpt-live-1.2")
+
+    @patch.object(main.speakers, "embedding", return_value=[0.0, 1.0])
+    def test_speaker_audio_is_bounded_and_not_sent_to_openai(self, embedding):
+        headers = {"Content-Type":"application/octet-stream"}
+        with patch.object(main, "request") as remote:
+            for size, expected in [(100,422),(24001,422),(160002,413),(32000,200)]:
+                response = self.client.post("/api/speaker", headers=headers, content=bytes(size))
+                self.assertEqual(response.status_code, expected)
+            self.assertEqual(response.json(), {"vector":[0.0,1.0]})
+            remote.assert_not_called()
+            embedding.assert_called_once()
+
+    def test_no_identity_for_silence(self):
+        self.assertIsNone(main.speakers.embedding(bytes(48000)))

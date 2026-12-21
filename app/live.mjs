@@ -1,8 +1,11 @@
+import { speakerTimeline } from './speakers.mjs'
 // Live sends timed transcript fragments, not Realtime's final turn events.
-export function liveChannel({channel, onInput, onOutput, onProgress, onError, onWarning, onTool}) {
+export function liveChannel({channel, onInput, onOutput, onProgress, onError, onWarning, onTool, onSegments, onSpeaker}) {
   const audio = new Audio()
   audio.muted = true
   let closed = false, started = false, paused = false, sound = false
+  const timeline = onSegments ? speakerTimeline(onSegments) : null
+  let origin, selfSpeaking=false, suppressOutput=false, speakerTimer, role=null
   let current = '', inputId = 0, inputEnd, outputEnd
   let inputTimer, outputTimer, startupTimer
 
@@ -12,8 +15,15 @@ export function liveChannel({channel, onInput, onOutput, onProgress, onError, on
     }
   }
 
+  function resetSpeaker(){
+    clearTimeout(speakerTimer)
+    role=null
+    selfSpeaking=false
+    onSpeaker?.(null)
+  }
+
   function playback() {
-    audio.muted = !sound || paused
+    audio.muted = !sound || paused || selfSpeaking || suppressOutput
     if (!audio.muted && audio.srcObject) {
       audio.play().catch(() => {
         if (!closed && !audio.muted) onWarning('音声を再生できません。音声出力をオフにしてから再度オンにしてください。')
@@ -28,8 +38,9 @@ export function liveChannel({channel, onInput, onOutput, onProgress, onError, on
   }
 
   async function delegate(id) {
+    if (selfSpeaking) return
     const advice = await onTool('advice', current || '直近の会話について詳しく助言してください')
-    if (closed || paused) return
+    if (closed || paused || selfSpeaking) return
     send({type:'session.commentary.append', delegation_id:id,
           content:advice?.line?.slice(0,200) || '詳細な助言を取得できませんでした。'})
   }
@@ -39,6 +50,7 @@ export function liveChannel({channel, onInput, onOutput, onProgress, onError, on
     switch (event.type) {
       case 'session.started':
         clearTimeout(startupTimer)
+        origin = performance.now()
         started = true
         onProgress('発話待ち', '')
         return
@@ -55,14 +67,19 @@ export function liveChannel({channel, onInput, onOutput, onProgress, onError, on
       if (!current) inputId++
       current += event.delta
       inputEnd = event.end_ms
-      onInput(current, inputId)
+      if(timeline)timeline.append(inputId,event.delta,event.start_ms,event.end_ms)
+      else onInput(current, inputId)
       onProgress('発話を検出', '')
       clearTimeout(inputTimer)
       inputTimer = setTimeout(finishInput, 1400)
     } else if (event.type === 'session.output_transcript.delta' && event.delta) {
       const fresh = outputEnd === undefined || event.start_ms - outputEnd > 1200
       outputEnd = event.end_ms
-      onOutput(event.delta, fresh)
+      if(fresh){
+        suppressOutput=selfSpeaking
+        if(timeline)playback()
+      }
+      if(!selfSpeaking&&!suppressOutput)onOutput(event.delta, fresh)
       clearTimeout(outputTimer)
       outputTimer = setTimeout(() => { outputEnd = undefined }, 1800)
     } else if (event.type === 'session.delegation.created' && event.delegation?.target === 'client') {
@@ -74,6 +91,26 @@ export function liveChannel({channel, onInput, onOutput, onProgress, onError, on
 
   return {
     receive,
+    observe(me,at) {
+      if(!timeline||!started||paused||closed)return
+      timeline.observe(me,at-origin)
+      clearTimeout(speakerTimer)
+      if(me!==role){
+        role=me
+        selfSpeaking=me===true
+        if(selfSpeaking)suppressOutput=true
+        if(me===false){suppressOutput=false;outputEnd=undefined}
+        playback()
+        onSpeaker(me)
+        if(me!==null)send({type:'session.thinking.append',delegation_id:null,
+          content:me?'現在は本人が発言中です。新たな提案は控えてください。':'現在は相手が発言中です。本人の次の一言を提案し、相手の質問には回答候補を優先してください。'})
+      }
+      if(me!==null)speakerTimer=setTimeout(resetSpeaker,2200)
+    },
+    prioritize(){
+      if(!selfSpeaking)send({type:'session.instructions.append',delegation_id:null,
+        content:'直前の相手の質問に対し、本人がそのまま使える回答候補を最優先で短く提案してください。分からない事実は補わないでください。'})
+    },
     open() {
       if (!started) startupTimer = setTimeout(() => {
         if (!closed && !started) onError('GPT-Live の開始応答がありません。接続を確認してください。')
@@ -90,6 +127,7 @@ export function liveChannel({channel, onInput, onOutput, onProgress, onError, on
     pause(value) {
       paused = value
       if (paused) {
+        resetSpeaker()
         finishInput()
         outputEnd = undefined
       }
@@ -99,6 +137,7 @@ export function liveChannel({channel, onInput, onOutput, onProgress, onError, on
       if (closed) return
       send({type:'session.close'})
       closed = true
+      clearTimeout(speakerTimer)
       clearTimeout(startupTimer)
       clearTimeout(inputTimer)
       clearTimeout(outputTimer)

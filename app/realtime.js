@@ -1,3 +1,4 @@
+import { monitor } from './speakers.mjs'
 import { liveChannel } from './live.mjs'
 
 export async function post(path,body,plain=false) {
@@ -11,12 +12,14 @@ export function microphone(mode,onText,onTool,onError,onProgress,onWarning,optio
   const dc=pc.createDataChannel('oai-events')
   const voiceApi=options.voiceApi||'realtime'
   const live=voiceApi==='live'?liveChannel({
+    onSegments:options.onSegments, onSpeaker:options.onSpeaker,
     channel:dc, onInput:options.onInput, onOutput:options.onOutput,
     onProgress, onError, onWarning, onTool
   }):null
   if(live) pc.ontrack=event=>{if(!closed)live.track(event)}
-  let stream,closed=false,enabled=true
+  let matcher,stream,closed=false,enabled=true
   function close(){
+    matcher?.close()
     live?.close()
     closed=true
     clearTimeout(watchdog)
@@ -106,6 +109,10 @@ export function microphone(mode,onText,onTool,onError,onProgress,onWarning,optio
       track.onended=()=>{if(!closed)onError("マイクの入力が終了しました")}
       track.enabled=enabled
       pc.addTrack(track,stream)
+      if(live&&options.profiles){
+        matcher=monitor(stream,options.profiles,live.observe,onWarning)
+        matcher.enable(enabled)
+      }
       const offer=await pc.createOffer()
       await pc.setLocalDescription(offer)
       const sdp=await post('connect',{mode,voiceApi,sdp:offer.sdp},true)
@@ -119,9 +126,11 @@ export function microphone(mode,onText,onTool,onError,onProgress,onWarning,optio
   return {
     close,
     setSound(value){live?.setSound(value)},
+    prioritize(){live?.prioritize()},
     enable(value,paused=false){
       if(!live&&!enabled&&value&&!closed&&dc.readyState==='open')waiting()
       live?.pause(paused)
+      matcher?.enable(value)
       enabled=value
       stream?.getTracks().forEach(t=>t.enabled=value)
     }
